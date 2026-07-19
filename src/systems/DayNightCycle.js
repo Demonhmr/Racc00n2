@@ -8,7 +8,7 @@ export class DayNightCycle {
         this.scene = scene;
         this.cycleDuration = 120000; // 120 seconds full cycle
         this.phaseDuration = 30000;  // 30 seconds per phase
-        this.elapsed = 15000; // Start at day (skip dawn)
+        this.elapsed = 30000; // Start of the 'day' phase (phases: 0 dawn, 0.25 day, 0.5 dusk, 0.75 night)
         this.currentPhase = 'day';
         this.previousPhase = 'day';
 

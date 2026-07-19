@@ -48,17 +48,10 @@ export class Zombie extends Phaser.Physics.Arcade.Sprite {
     }
 
     heal() {
+        // Freeze and mark as healing. The scene handles the actual conversion
+        // (spawning the Human and destroying this zombie) — a second timer
+        // here used to destroy the zombie first and the Human never spawned.
         this.isHealing = true;
         this.setTint(0x00ff00); // Visual indicator for healing
-
-        this.scene.time.delayedCall(2000, () => {
-            this.convertToHuman();
-        });
-    }
-
-    convertToHuman() {
-        // Transition to human NPC (placeholder)
-        this.destroy();
-        // Logic to spawn a Human NPC at this location will go here
     }
 }

@@ -10,6 +10,10 @@ import { WaveManager } from '../systems/WaveManager';
 import { AudioSystem } from '../systems/AudioSystem';
 import { DayNightCycle } from '../systems/DayNightCycle';
 import { FlyingMonkey } from '../entities/FlyingMonkey';
+import { GAME_VERSION } from '../constants';
+
+// Clearing this wave wins the game
+export const FINAL_WAVE = 5;
 
 export class GameScene extends Phaser.Scene {
     constructor() {
@@ -403,6 +407,8 @@ export class GameScene extends Phaser.Scene {
 
     create(data) {
         this.difficulty = data && data.difficulty ? data.difficulty : 'norm';
+        this.playerName = (data && data.playerName) ? data.playerName : 'Raccoon';
+        this.isGameOver = false;
 
         // === BLURRED FOREST BACKGROUND ===
         this.bgImage = this.add.image(400, 300, 'forest_bg').setDepth(0);
@@ -414,8 +420,8 @@ export class GameScene extends Phaser.Scene {
         this.blockTypes = ['wood', 'stone', 'iron'];
         this.selectedBlockIndex = 0;
 
-        // Title
-        this.add.text(10, 10, 'Raccoon Rx: Blocky Cure (v1.4.0)', {
+        // Title (shows the name entered in the menu)
+        this.add.text(10, 10, `Raccoon Rx: Blocky Cure (v${GAME_VERSION}) — 🦝 ${this.playerName}`, {
             fill: '#aaffaa', fontSize: '18px', fontFamily: 'monospace',
             shadow: { offsetX: 1, offsetY: 1, color: '#000', blur: 3, fill: true }
         }).setDepth(100);
@@ -495,7 +501,13 @@ export class GameScene extends Phaser.Scene {
         this.keyB = this.input.keyboard.addKey('B');
         this.keyV = this.input.keyboard.addKey('V'); // Cycle block type
 
-        // Wave events
+        // Wave events. `off` first: scene event emitters survive a restart
+        // ("Новая игра"), so re-registering in create() would stack handlers.
+        this.events.off('wave-started');
+        this.events.off('zombies-updated');
+        this.events.off('wave-ended');
+        this.events.off('time-changed');
+
         this.events.on('wave-started', (waveNum) => {
             // Change background on each new wave
             this.changeBackground(waveNum);
@@ -503,6 +515,12 @@ export class GameScene extends Phaser.Scene {
         });
         this.events.on('zombies-updated', () => this.updateUI());
         this.events.on('wave-ended', (waveNum) => {
+            // Victory: the final wave has been cleared
+            if (waveNum >= FINAL_WAVE) {
+                this.gameOver(true);
+                return;
+            }
+
             const text = this.add.text(400, 300, `Wave ${waveNum} Cleared!`, {
                 fill: '#ff0', fontSize: '32px', fontStyle: 'bold',
                 shadow: { offsetX: 2, offsetY: 2, color: '#000', blur: 4, fill: true }
@@ -516,13 +534,15 @@ export class GameScene extends Phaser.Scene {
 
         // Day/Night phase change events
         this.events.on('time-changed', (phase) => {
-            // Boost/reset zombie speeds based on time of day
+            // Boost/reset zombie speeds based on time of day.
+            // Uses baseSpeed so the dawn reset respects difficulty
+            // (light-mode zombies must not inherit the norm wave buff).
             this.zombies.getChildren().forEach(zombie => {
-                if (zombie.active && !zombie.isHealing) {
+                if (zombie.active && !zombie.isHealing && zombie.baseSpeed) {
                     if (phase === 'night') {
-                        zombie.moveSpeed *= 1.3; // +30% speed at night
+                        zombie.moveSpeed = zombie.baseSpeed * 1.3; // +30% at night
                     } else if (phase === 'dawn') {
-                        zombie.moveSpeed = 50 + (this.waveManager.currentWave * 5); // Reset
+                        zombie.moveSpeed = zombie.baseSpeed;
                     }
                 }
             });
@@ -537,6 +557,9 @@ export class GameScene extends Phaser.Scene {
 
         // Overlaps
         this.physics.add.overlap(this.syringes, this.zombies, (syringe, zombie) => {
+            // Already-healing zombies let syringes pass through — a second hit
+            // must not waste ammo or decrement the wave counter twice
+            if (zombie.isHealing) return;
             syringe.destroy();
             this.healZombie(zombie);
         });
@@ -616,11 +639,14 @@ export class GameScene extends Phaser.Scene {
             this.spawnRewardFlower();
         }
 
+        // The scene owns the whole conversion (spawn Human, then remove the
+        // zombie). Zombie.heal() must not self-destroy: two 2s timers racing
+        // used to remove the zombie first, so the Human never spawned.
         this.time.delayedCall(2000, () => {
-            if (zombie && zombie.scene) {
-                const h = new Human(this, zombie.x, zombie.y);
-                this.humans.add(h);
-            }
+            if (this.isGameOver || !zombie.active) return;
+            const h = new Human(this, zombie.x, zombie.y);
+            this.humans.add(h);
+            zombie.destroy();
         });
     }
 
@@ -780,12 +806,17 @@ export class GameScene extends Phaser.Scene {
         }
     }
 
-    checkWinCondition() {
-        if (this.waveManager.currentWave > 5) this.gameOver(true);
-    }
-
     gameOver(won) {
-        this.scene.pause();
+        if (this.isGameOver) return; // e.g. banana + zombie hit in the same frame
+        this.isGameOver = true;
+
+        // Do NOT scene.pause() here: a paused scene stops processing input,
+        // so the restart button would be dead. Freeze the world instead.
+        this.physics.pause();
+        this.time.removeAllEvents();   // pending spawns, wave timers, popups
+        this.tweens.killAll();
+        this.player.setAlpha(1).setAngle(0);
+
         const msg = won ? "🎉 YOU SURVIVED!" : "💀 GAME OVER";
         const color = won ? "#00ff00" : "#ff0000";
         this.add.text(400, 300, msg, {
@@ -809,6 +840,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     shootSyringe(pointer) {
+        if (this.isGameOver) return;
         if (this.inventory.removeItem('syringes', 1)) {
             this.audioSys.playShoot();
             this.updateUI();
@@ -822,7 +854,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     update(time, delta) {
-        if (!this.player || !this.player.active) return;
+        if (this.isGameOver || !this.player || !this.player.active) return;
 
         this.player.update();
 

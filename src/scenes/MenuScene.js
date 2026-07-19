@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { GAME_VERSION } from '../constants';
 
 export class MenuScene extends Phaser.Scene {
     constructor() {
@@ -152,7 +153,7 @@ export class MenuScene extends Phaser.Scene {
         });
 
         // Footer
-        this.add.text(panelX, H - 20, 'v1.4.0 — Вылечи зомби! 💉🧟', {
+        this.add.text(panelX, H - 20, `v${GAME_VERSION} — Вылечи зомби! 💉🧟`, {
             fill: '#557755', fontSize: '13px', fontFamily: 'monospace'
         }).setOrigin(0.5);
     }
